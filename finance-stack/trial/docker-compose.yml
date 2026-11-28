@@ -1,0 +1,44 @@
+# THROWAWAY TRIAL — kick the tyres on your own laptop, then delete it.
+#   docker compose up -d      -> http://localhost:5006 (Actual)  http://localhost:3333 (Ghostfolio)
+#   docker compose down -v    -> wipes everything
+# Ports are bound to 127.0.0.1 only, so nothing else on your network can reach them.
+# Secrets below are dummies: use fake or sample data here, not your real accounts.
+# For real use, deploy ../docker-compose.yml on your server instead.
+name: finance-trial
+
+services:
+  actual:
+    image: actualbudget/actual-server:26.11.0-alpine@sha256:01ac24a51c6f585aba287c1bf1e96fcda46ab16a05952817c637415213251aa3
+    ports: ["127.0.0.1:5006:5006"]
+    environment:
+      ACTUAL_HOSTNAME: 0.0.0.0   # IPv4 inside the container; host side is still 127.0.0.1-only
+    volumes: [actual-data:/data]
+
+  ghostfolio:
+    image: ghostfolio/ghostfolio:3.100.0@sha256:1bc2ff4740410dd2c3bdde95738268f4c619cf4eeec491e3967bec18c95130b1
+    ports: ["127.0.0.1:3333:3333"]
+    environment:
+      ACCESS_TOKEN_SALT: trial-only-not-secret
+      JWT_SECRET_KEY: trial-only-not-secret
+      DATABASE_URL: postgresql://ghostfolio:trial@postgres:5432/ghostfolio?sslmode=disable
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: trial
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  postgres:
+    image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    environment: { POSTGRES_USER: ghostfolio, POSTGRES_PASSWORD: trial, POSTGRES_DB: ghostfolio }
+    volumes: [ghostfolio-db:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U ghostfolio"], interval: 5s, retries: 20 }
+
+  redis:
+    image: redis:8.6.8-alpine@sha256:91c71f9ea78fa3fe268ff832a985c48e592244f707993773f8b3e1b244ac1137
+    command: ["redis-server", "--requirepass", "trial", "--save", ""]
+    healthcheck: { test: ["CMD", "redis-cli", "-a", "trial", "--no-auth-warning", "ping"], interval: 5s, retries: 20 }
+
+volumes:
+  actual-data:
+  ghostfolio-db:

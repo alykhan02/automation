@@ -17,6 +17,19 @@ Self-hosted **[Actual Budget](https://github.com/actualbudget/actual)** (spendin
  LAN devices ✗→ stack (no published ports, apps bound to loopback)
 ```
 
+## Just want to try it first?
+
+`trial/docker-compose.yml` runs both apps on your laptop with throwaway data. You need Docker Desktop and nothing else:
+
+```bash
+cd finance-stack/trial && docker compose up -d
+# Actual:     http://localhost:5006
+# Ghostfolio: http://localhost:3333
+docker compose down -v   # wipe everything when done
+```
+
+The trial binds to `127.0.0.1` only and uses dummy secrets. Use fake or sample data, not your real accounts.
+
 ## Security model
 
 | Threat | Control |
