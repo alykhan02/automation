@@ -1,0 +1,180 @@
+# Private finance stack: Actual Budget (spending) + Ghostfolio (investments)
+#
+# Security model (see README.md for the full picture):
+#   * NO ports are published on the host. Nothing here is reachable from your LAN.
+#   * Each app shares the network namespace of its own Tailscale sidecar and binds
+#     to 127.0.0.1 only. The sidecar (tailscale serve) is the single way in, over
+#     HTTPS, and only for tailnet identities your Tailscale policy allows.
+#   * Each app has its own bridge network, so Actual and Ghostfolio cannot talk
+#     to each other. Postgres/Redis sit on an `internal` network with no
+#     internet and no LAN access.
+#   * scripts/egress-firewall.sh blocks these subnets from opening connections
+#     to private/LAN ranges, so a compromised container can't pivot into your
+#     home network.
+#   * Images are pinned by tag AND digest; all capabilities dropped; non-root;
+#     read-only root filesystems; no-new-privileges.
+
+name: finance
+
+x-hardening: &hardening
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: local
+    options: { max-size: "10m", max-file: "3" }
+
+x-tailscale: &tailscale
+  <<: *hardening
+  image: tailscale/tailscale:v1.104.7@sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4
+  # Public resolvers so DNS never goes via a LAN router (LAN is firewalled off).
+  dns: ["9.9.9.9", "149.112.112.112"]
+  tmpfs: ["/tmp:size=16m"]
+  mem_limit: 256m
+  pids_limit: 200
+
+services:
+  # ---------------------------------------------------------------- Actual ---
+  ts-actual:
+    <<: *tailscale
+    hostname: ${TS_HOSTNAME_ACTUAL:-budget}
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY_ACTUAL:?set TS_AUTHKEY_ACTUAL in .env}
+      TS_HOSTNAME: ${TS_HOSTNAME_ACTUAL:-budget}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "true"          # no NET_ADMIN, no /dev/net/tun needed
+      TS_ACCEPT_DNS: "false"
+      TS_NO_LOGS_NO_SUPPORT: "true"   # don't ship client logs to log.tailscale.com
+      TS_SERVE_CONFIG: /config/serve.json
+      TS_EXTRA_ARGS: --advertise-tags=tag:finance --accept-routes=false
+    volumes:
+      - ts-actual-state:/var/lib/tailscale
+      - ./tailscale/serve-actual.json:/config/serve.json:ro
+    networks: [actual-net]
+
+  actual:
+    <<: *hardening
+    image: actualbudget/actual-server:26.11.0-alpine@sha256:01ac24a51c6f585aba287c1bf1e96fcda46ab16a05952817c637415213251aa3
+    network_mode: service:ts-actual
+    user: "1001:1001"
+    environment:
+      ACTUAL_HOSTNAME: 127.0.0.1    # reachable only from inside the sidecar netns
+      ACTUAL_PORT: "5006"
+      ACTUAL_LOGIN_METHOD: password
+      ACTUAL_ALLOWED_LOGIN_METHODS: password
+    volumes:
+      - actual-data:/data
+    tmpfs: ["/tmp:size=64m,uid=1001,gid=1001"]
+    mem_limit: 1g
+    pids_limit: 200
+    depends_on:
+      ts-actual: { condition: service_started, restart: true }
+
+  # ------------------------------------------------------------ Ghostfolio ---
+  ts-ghostfolio:
+    <<: *tailscale
+    hostname: ${TS_HOSTNAME_GHOSTFOLIO:-portfolio}
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY_GHOSTFOLIO:?set TS_AUTHKEY_GHOSTFOLIO in .env}
+      TS_HOSTNAME: ${TS_HOSTNAME_GHOSTFOLIO:-portfolio}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "true"
+      TS_ACCEPT_DNS: "false"
+      TS_NO_LOGS_NO_SUPPORT: "true"   # don't ship client logs to log.tailscale.com
+      TS_SERVE_CONFIG: /config/serve.json
+      TS_EXTRA_ARGS: --advertise-tags=tag:finance --accept-routes=false
+    volumes:
+      - ts-ghostfolio-state:/var/lib/tailscale
+      - ./tailscale/serve-ghostfolio.json:/config/serve.json:ro
+    # ghostfolio-net: internet for market data; ghostfolio-db: talk to postgres/redis
+    networks: [ghostfolio-net, ghostfolio-db]
+
+  ghostfolio:
+    <<: *hardening
+    image: ghostfolio/ghostfolio:3.100.0@sha256:1bc2ff4740410dd2c3bdde95738268f4c619cf4eeec491e3967bec18c95130b1
+    network_mode: service:ts-ghostfolio
+    user: "1000:1000"
+    environment:
+      NODE_ENV: production
+      HOST: 127.0.0.1
+      PORT: "3333"
+      ACCESS_TOKEN_SALT: ${GHOSTFOLIO_ACCESS_TOKEN_SALT:?run scripts/setup.sh}
+      JWT_SECRET_KEY: ${GHOSTFOLIO_JWT_SECRET_KEY:?run scripts/setup.sh}
+      DATABASE_URL: postgresql://ghostfolio:${POSTGRES_PASSWORD:?run scripts/setup.sh}@postgres:5432/ghostfolio?connect_timeout=300&sslmode=disable
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?run scripts/setup.sh}
+    tmpfs:
+      - "/tmp:size=128m,uid=1000,gid=1000"
+      - "/home/node:size=64m,uid=1000,gid=1000"
+    mem_limit: 1g
+    pids_limit: 300
+    depends_on:
+      ts-ghostfolio: { condition: service_started, restart: true }
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  postgres:
+    <<: *hardening
+    image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    user: "70:70"
+    environment:
+      POSTGRES_USER: ghostfolio
+      POSTGRES_DB: ghostfolio
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run scripts/setup.sh}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    volumes:
+      - ghostfolio-db:/var/lib/postgresql/data
+    tmpfs:
+      - "/tmp:size=64m,uid=70,gid=70"
+      - "/var/run/postgresql:size=1m,uid=70,gid=70"
+    shm_size: 128m
+    mem_limit: 512m
+    pids_limit: 200
+    networks: [ghostfolio-db]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ghostfolio -d ghostfolio"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    <<: *hardening
+    image: redis:8.6.8-alpine@sha256:91c71f9ea78fa3fe268ff832a985c48e592244f707993773f8b3e1b244ac1137
+    user: "999:1000"
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?run scripts/setup.sh}
+    # Cache only: no persistence, nothing financial written to disk.
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\" --save '' --appendonly no --protected-mode yes"]
+    tmpfs: ["/data:size=64m,uid=999,gid=1000"]
+    mem_limit: 256m
+    pids_limit: 100
+    networks: [ghostfolio-db]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+# Fixed subnets so scripts/egress-firewall.sh can target them precisely.
+networks:
+  actual-net:
+    driver: bridge
+    enable_ipv6: false
+    ipam: { config: [{ subnet: 172.30.10.0/24 }] }
+  ghostfolio-net:
+    driver: bridge
+    enable_ipv6: false
+    ipam: { config: [{ subnet: 172.30.11.0/24 }] }
+  ghostfolio-db:
+    driver: bridge
+    internal: true            # no route to internet or LAN at all
+    enable_ipv6: false
+    ipam: { config: [{ subnet: 172.30.12.0/24 }] }
+
+volumes:
+  ts-actual-state:
+  ts-ghostfolio-state:
+  actual-data:
+  ghostfolio-db:

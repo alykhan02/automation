@@ -1,0 +1,33 @@
+// Merge into Admin console > Access controls. Replace you@example.com.
+//
+// IMPORTANT: if your policy still contains the default allow-all grant/ACL
+//   {"src": ["*"], "dst": ["*"], "ip": ["*"]}
+// remove it. Otherwise every device on your tailnet can reach the finance apps
+// AND the finance nodes can reach every other device (including LAN subnets
+// advertised by a subnet router).
+{
+  "groups": {
+    "group:finance-users": ["you@example.com"]
+  },
+
+  "tagOwners": {
+    "tag:finance": ["autogroup:admin"]
+  },
+
+  "grants": [
+    // Only you, only HTTPS, only to the finance nodes.
+    { "src": ["group:finance-users"], "dst": ["tag:finance"], "ip": ["tcp:443"] }
+    // There is deliberately NO grant with src tag:finance: the finance nodes
+    // cannot initiate connections to anything on your tailnet.
+  ],
+
+  // No Tailscale SSH into these nodes.
+  "ssh": [],
+
+  // Funnel (public internet exposure) needs a "funnel" nodeAttr. Make sure no
+  // nodeAttrs entry in your policy applies it to tag:finance (or "*").
+
+  "tests": [
+    { "src": "you@example.com", "accept": ["tag:finance:443"], "deny": ["tag:finance:22", "tag:finance:5006", "tag:finance:3333"] }
+  ]
+}

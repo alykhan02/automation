@@ -1,0 +1,11 @@
+[Unit]
+Description=Finance stack: encrypted restic backup
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=@STACK_DIR@
+ExecStart=@STACK_DIR@/scripts/backup.sh
+Nice=10
+IOSchedulingClass=idle

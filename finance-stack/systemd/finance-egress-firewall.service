@@ -1,0 +1,15 @@
+[Unit]
+Description=Finance stack: block containers from reaching LAN/host
+# Runs BEFORE Docker so no container ever starts unfiltered at boot.
+Before=docker.service
+Wants=network-pre.target
+After=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=@STACK_DIR@/scripts/egress-firewall.sh
+ExecStop=@STACK_DIR@/scripts/egress-firewall.sh --remove
+
+[Install]
+WantedBy=multi-user.target docker.service

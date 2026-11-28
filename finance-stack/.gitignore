@@ -1,0 +1,6 @@
+# Secrets and local state — never commit
+.env
+*.key
+restic-password
+backup-staging/
+backup.env

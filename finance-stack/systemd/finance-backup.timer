@@ -1,0 +1,10 @@
+[Unit]
+Description=Finance stack: nightly backup
+
+[Timer]
+OnCalendar=*-*-* 03:17:00
+RandomizedDelaySec=20min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

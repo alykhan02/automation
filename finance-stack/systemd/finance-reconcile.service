@@ -1,0 +1,12 @@
+[Unit]
+Description=Finance stack: re-apply firewall and heal sidecar network namespaces
+Requires=docker.service
+After=docker.service finance-egress-firewall.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=@STACK_DIR@
+ExecStart=@STACK_DIR@/scripts/egress-firewall.sh
+# If a Tailscale sidecar restarted, its app is left on a dead netns
+# (fails closed: unreachable, not exposed). `up -d` recreates what's needed.
+ExecStart=/usr/bin/docker compose up -d --no-build --pull never
