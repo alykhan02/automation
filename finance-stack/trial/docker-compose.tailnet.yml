@@ -11,7 +11,7 @@ services:
     image: actualbudget/actual-server:26.11.0-alpine@sha256:01ac24a51c6f585aba287c1bf1e96fcda46ab16a05952817c637415213251aa3
     ports: ["${BIND_IP:-100.118.202.2}:5006:5006"]
     environment:
-      ACTUAL_HOSTNAME: 0.0.0.0   # IPv4 inside the container; host side is still 127.0.0.1-only
+      ACTUAL_HOSTNAME: 0.0.0.0   # IPv4 inside the container; host side is bound to BIND_IP (your Tailscale IP) only
     volumes: [actual-data:/data]
 
   ghostfolio:
