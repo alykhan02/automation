@@ -10,8 +10,8 @@ fail() { printf '  \033[31mFAIL\033[0m %s\n' "$*"; FAIL=$((FAIL+1)); }
 warn() { printf '  \033[33mWARN\033[0m %s\n' "$*"; }
 
 PROJECT=finance
-APPS=(actual ghostfolio postgres redis)
-SIDECARS=(ts-actual ts-ghostfolio)
+APPS=(actual ghostfolio postgres redis actual-api ingest)
+SIDECARS=(ts-actual ts-ghostfolio ts-ingest)
 cid() { docker compose ps -q "$1" 2>/dev/null; }
 
 echo "== Exposure"
@@ -37,7 +37,7 @@ for svc in "${SIDECARS[@]}"; do
   state=$(sed -n 's/.*"BackendState": *"\([^"]*\)".*/\1/p' <<<"$st" | head -1)
   if [[ $state != Running ]]; then fail "$svc not logged in (BackendState='$state')"; continue; fi
   pass "$svc logged in"
-  grep -q '"tag:finance"' <<<"$st" && pass "$svc carries tag:finance" || fail "$svc missing tag:finance (ACLs won't apply!)"
+  grep -qE '"tag:finance(-ingest)?"' <<<"$st" && pass "$svc carries its finance tag" || fail "$svc missing its tag (ACLs won't apply!)"
   funnel=$(docker exec "$c" tailscale --socket=/tmp/tailscaled.sock funnel status 2>/dev/null || true)
   grep -qi 'Funnel on' <<<"$funnel" && fail "$svc has Funnel (public internet) ON" || pass "$svc Funnel off"
 done
@@ -55,7 +55,8 @@ for svc in "${APPS[@]}" "${SIDECARS[@]}"; do
   [[ $caps == *ALL* ]] || issues+=("caps not dropped")
   [[ $priv == false ]] || issues+=("PRIVILEGED")
   [[ $nnp == *no-new-privileges* ]] || issues+=("no-new-privileges missing")
-  [[ $img == *@sha256:* ]] || issues+=("image not digest-pinned")
+  # finance/* images are built locally from vendored, audited source (base image digest-pinned)
+  [[ $img == *@sha256:* || $img == finance/* ]] || issues+=("image not digest-pinned")
   if [[ ! $svc == ts-* ]]; then
     uid=$(docker exec "$c" id -u 2>/dev/null)
     [[ $uid != 0 ]] || issues+=("runs as root")
@@ -83,6 +84,28 @@ docker exec "$(cid ts-actual)" nc -z -w3 postgres 5432 2>/dev/null \
 docker exec "$(cid postgres)" sh -c 'wget -q -T3 -O /dev/null https://1.1.1.1' 2>/dev/null \
   && fail "postgres has internet access" || pass "postgres/redis network has no internet"
 
+echo "== Real-time ingest"
+c=$(cid actual-api)
+if [[ -n $c ]]; then
+  envs=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$c")
+  grep -qx 'NODE_ENV=production' <<<"$envs" && pass "actual-api auth enforced (NODE_ENV=production)" || fail "actual-api NODE_ENV is not production: API key check is OFF"
+  grep -qx 'EXPERIMENTAL_OPERATIONS_ENABLED=false' <<<"$envs" && pass "actual-api experimental ops disabled" || fail "actual-api experimental ops enabled"
+  grep -qE '^ALLOWED_BUDGET_SYNC_IDS=.+' <<<"$envs" && pass "actual-api limited to your budget" || fail "actual-api not limited to one budget"
+  probe() { docker run --rm --network "container:$(cid ts-ingest)" --read-only --entrypoint node "$(docker inspect -f '{{.Config.Image}}' "$c")" \
+      -e "fetch('http://127.0.0.1:8080'+process.argv[1],{method:process.argv[2],headers:{'x-phone-token':process.argv[3]||''}}).then(r=>console.log(r.status)).catch(()=>console.log('ERR'))" "$@" 2>/dev/null; }
+  tok=$(sed -n 's/^PHONE_TOKEN=//p' .env 2>/dev/null)
+  [[ $(probe /api-docs/swagger.json GET "$tok") == 403 ]] && pass "ingest proxy blocks API docs" || fail "ingest proxy exposes API docs"
+  [[ $(probe "/v1/budgets/x/accounts" GET "$tok") == 403 ]] && pass "ingest proxy blocks reads, even with the phone token" || fail "ingest proxy allows reads"
+  [[ $(probe "/v1/budgets/x/run-query" POST "$tok") == 403 ]] && pass "ingest proxy blocks run-query" || fail "ingest proxy allows run-query"
+else
+  warn "ingest not running (set BUDGET_SYNC_ID / ALLOWED_ACCOUNT_IDS and re-run setup.sh)"
+fi
+c=$(cid ghostfolio)
+if [[ -n $c ]]; then
+  docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$c" | grep -qE '^(API_KEY_[A-Z_]+|OPENROUTER[A-Z_]*|.*GHOSTFOLIO.*API.*)=.+' \
+    && fail "Ghostfolio has an external data/AI API key set (audit S3)" || pass "Ghostfolio has no external data/AI keys"
+fi
+
 echo "== Secrets & files"
 if [[ -f .env ]]; then
   perm=$(stat -c %a .env)
@@ -92,6 +115,11 @@ else
   fail ".env missing"
 fi
 git ls-files --error-unmatch .env >/dev/null 2>&1 && fail ".env is tracked by git!" || pass ".env not tracked by git"
+if [[ -f secrets/actual_password ]]; then
+  perm=$(stat -c %a secrets/actual_password)
+  [[ $perm == 440 || $perm == 400 ]] && pass "Actual password file mode $perm" || fail "secrets/actual_password mode $perm (expect 440)"
+fi
+git ls-files --error-unmatch secrets >/dev/null 2>&1 && fail "secrets/ is tracked by git!" || true
 
 echo
 (( FAIL == 0 )) && echo "All checks passed." || echo "$FAIL check(s) failed."

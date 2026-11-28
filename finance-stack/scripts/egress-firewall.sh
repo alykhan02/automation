@@ -13,7 +13,7 @@
 set -euo pipefail
 
 # Must match the subnets in docker-compose.yml
-STACK_SUBNETS=(172.30.10.0/24 172.30.11.0/24 172.30.12.0/24)
+STACK_SUBNETS=(172.30.10.0/24 172.30.11.0/24 172.30.12.0/24 172.30.13.0/24 172.30.14.0/24)
 
 # Everything that is "not the public internet"
 BLOCKED_DSTS=(

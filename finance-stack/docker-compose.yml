@@ -51,7 +51,8 @@ services:
     volumes:
       - ts-actual-state:/var/lib/tailscale
       - ./tailscale/serve-actual.json:/config/serve.json:ro
-    networks: [actual-net]
+    # ingest-net: internal-only link so the ingest proxy can reach actual-api
+    networks: [actual-net, ingest-net]
 
   actual:
     <<: *hardening
@@ -70,6 +71,81 @@ services:
     pids_limit: 200
     depends_on:
       ts-actual: { condition: service_started, restart: true }
+
+  # --------------------------------------------- Real-time ingest (iPhone) ---
+  # actual-http-api: built from the audited, vendored source (vendor/UPSTREAM.md).
+  # Lives in ts-actual's namespace so it reaches Actual on 127.0.0.1:5006.
+  # Port 5007 is reachable only by the ingest proxy over the internal
+  # ingest-net, and the tailnet policy doesn't grant 5007 to anyone.
+  actual-api:
+    <<: *hardening
+    build:
+      context: ./vendor/actual-http-api
+      dockerfile: Dockerfile.pinned
+    image: finance/actual-http-api:4821217d
+    pull_policy: build
+    network_mode: service:ts-actual
+    user: "1000:1000"
+    environment:
+      NODE_ENV: production                       # auth is OFF otherwise (audit H2)
+      PORT: "5007"
+      ACTUAL_SERVER_URL: http://127.0.0.1:5006
+      ACTUAL_SERVER_PASSWORD_PATH: /run/secrets/actual_password   # audit L4
+      API_KEY: ${ACTUAL_HTTP_API_KEY:?run scripts/setup.sh}
+      EXPERIMENTAL_OPERATIONS_ENABLED: "false"   # audit M1
+      ALLOWED_BUDGET_SYNC_IDS: ${BUDGET_SYNC_ID:?set BUDGET_SYNC_ID in .env}   # audit M2
+      ACTUAL_CLIENT_IDLE_TIMEOUT_MINUTES: "10"
+    secrets: [actual_password]
+    volumes:
+      - actual-api-data:/data                    # local budget cache (audit M3)
+    tmpfs: ["/tmp:size=32m,uid=1000,gid=1000"]
+    mem_limit: 512m
+    pids_limit: 100
+    depends_on:
+      ts-actual: { condition: service_started, restart: true }
+      actual: { condition: service_started }
+
+  ts-ingest:
+    <<: *tailscale
+    hostname: ${TS_HOSTNAME_INGEST:-ingest}
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY_INGEST:?set TS_AUTHKEY_INGEST in .env}
+      TS_HOSTNAME: ${TS_HOSTNAME_INGEST:-ingest}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "true"
+      TS_ACCEPT_DNS: "false"
+      TS_NO_LOGS_NO_SUPPORT: "true"
+      TS_SERVE_CONFIG: /config/serve.json
+      TS_EXTRA_ARGS: --advertise-tags=tag:finance-ingest --accept-routes=false
+    volumes:
+      - ts-ingest-state:/var/lib/tailscale
+      - ./tailscale/serve-ingest.json:/config/serve.json:ro
+    networks: [ingest-egress, ingest-net]
+
+  # Allowlist proxy (audit H1): only POST .../accounts/<card>/transactions/import
+  # with the phone token is forwarded; it swaps the phone token for the real
+  # API key. Everything else gets 403.
+  ingest:
+    <<: *hardening
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    network_mode: service:ts-ingest
+    user: "1000:1000"
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+    environment:
+      BUDGET_SYNC_ID: ${BUDGET_SYNC_ID:?set BUDGET_SYNC_ID in .env}
+      ALLOWED_ACCOUNT_IDS: ${ALLOWED_ACCOUNT_IDS:?set ALLOWED_ACCOUNT_IDS in .env}
+      PHONE_TOKEN: ${PHONE_TOKEN:?run scripts/setup.sh}
+      ACTUAL_HTTP_API_KEY: ${ACTUAL_HTTP_API_KEY:?run scripts/setup.sh}
+      BUDGET_ENCRYPTION_PASSWORD: ${BUDGET_ENCRYPTION_PASSWORD:-}
+    volumes:
+      - ./ingest/Caddyfile:/etc/caddy/Caddyfile:ro
+    tmpfs:
+      - "/config:size=1m,uid=1000,gid=1000"
+      - "/data:size=1m,uid=1000,gid=1000"
+    mem_limit: 128m
+    pids_limit: 100
+    depends_on:
+      ts-ingest: { condition: service_started, restart: true }
 
   # ------------------------------------------------------------ Ghostfolio ---
   ts-ghostfolio:
@@ -172,9 +248,24 @@ networks:
     internal: true            # no route to internet or LAN at all
     enable_ipv6: false
     ipam: { config: [{ subnet: 172.30.12.0/24 }] }
+  ingest-egress:
+    driver: bridge
+    enable_ipv6: false
+    ipam: { config: [{ subnet: 172.30.13.0/24 }] }
+  ingest-net:
+    driver: bridge
+    internal: true            # proxy <-> actual-api only
+    enable_ipv6: false
+    ipam: { config: [{ subnet: 172.30.14.0/24 }] }
+
+secrets:
+  actual_password:
+    file: ./secrets/actual_password   # your Actual server password (scripts/setup.sh)
 
 volumes:
   ts-actual-state:
   ts-ghostfolio-state:
+  ts-ingest-state:
   actual-data:
+  actual-api-data:
   ghostfolio-db:

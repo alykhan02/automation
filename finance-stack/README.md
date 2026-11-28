@@ -52,6 +52,14 @@ The trial binds to `127.0.0.1` only and uses dummy secrets. Use fake or sample d
 
 ## Prerequisites (host)
 
+> **On a Mac (e.g. the Mac mini), run this stack inside a Linux VM.** Docker Desktop runs containers in its own hidden VM, so the LAN firewall (`egress-firewall.sh`) and the systemd units can't protect anything there (audit S1). An open-source option is [Lima](https://lima-vm.io):
+> ```bash
+> brew install lima
+> limactl start --name=finance --cpus=2 --memory=4 template://ubuntu-lts
+> limactl shell finance      # then follow the Linux steps below inside the VM
+> ```
+> The VM gets its own encrypted disk image under `~/.lima/finance`. Keep FileVault on.
+
 A Linux box you control (mini PC, NAS, old laptop): Ubuntu Server or Debian, ideally with **full-disk encryption (LUKS)** enabled at install time.
 
 ```bash
@@ -104,6 +112,71 @@ sudo ./scripts/backup.sh   # test now
 ```
 
 Keep the restic password in your password manager too. Ideally use two repositories: a local USB disk and an off-site one (a B2 or S3 bucket works: restic encrypts client-side, so the provider only sees ciphertext). Test a restore once; the steps are at the bottom of `scripts/backup.sh`.
+
+## Real-time capture (iPhone Apple Pay)
+
+Every Apple Pay tap is added to Actual within seconds as an **uncleared** transaction. Your Actual rules categorize it. The weekly QFX/OFX import later matches it (same amount and date) and clears it, so there are no duplicates. Purchases that never touch Apple Pay (online, swipe, subscriptions) arrive with that import.
+
+```
+iPhone tap ─▶ Shortcut ─(Tailscale/WireGuard, only your iPhone allowed)─▶ ingest (Caddy allowlist)
+            ─(internal network)─▶ actual-api ─(loopback)─▶ Actual
+```
+
+### One-time server setup
+
+1. In Actual, note the budget's **Sync ID** (*Settings → Show advanced settings*), and each card account's **ID**: open the account, and the ID is the last part of the URL (`…/accounts/<id>`).
+2. In `.env`, set `BUDGET_SYNC_ID=<sync id>` and `ALLOWED_ACCOUNT_IDS=<amex id>|<cibc id>`.
+3. Create a third auth key tagged `tag:finance-ingest`, and apply the updated `tailscale/policy.hujson` (it allows only your iPhone).
+4. Re-run `sudo ./scripts/setup.sh` and `sudo ./scripts/verify.sh`.
+5. Note `PHONE_TOKEN` from `.env`; it goes into the Shortcut. It can only add transactions to the listed accounts. It can't read, change or delete anything.
+
+### The entry point
+
+| | |
+|---|---|
+| **URL** | `https://ingest.<your-tailnet>.ts.net/v1/budgets/<BUDGET_SYNC_ID>/accounts/<ACCOUNT_ID>/transactions/import` |
+| **Method** | `POST` |
+| **Headers** | `X-Phone-Token: <PHONE_TOKEN>` and `Content-Type: application/json` |
+| **Body** | see below |
+
+```json
+{
+  "defaultCleared": false,
+  "transactions": [
+    {
+      "date": "2026-11-28",
+      "amount": -1234,
+      "payee_name": "Tim Hortons",
+      "notes": "Apple Pay",
+      "imported_id": "applepay-20261128143005"
+    }
+  ]
+}
+```
+
+- `amount` is in **cents** and **negative** for spending (`-1234` = $12.34 spent).
+- `imported_id` must be unique per tap. A timestamp works, and if the Shortcut retries, it won't create a duplicate.
+
+### The Shortcut (build it on the iPhone)
+
+Shortcuts → **Automation** → **+** → **Wallet** → *When I tap*: choose **one card** → **Run Immediately**. Make one automation per card, because each card posts to its own account ID.
+
+1. **Get Numbers from Input**: input *Shortcut Input → Amount*
+2. **Calculate**: *Numbers* × `-100`, then **Round Number** (normal)
+3. **Format Date**: *Current Date*, custom format `yyyy-MM-dd`, saved as *Date*
+4. **Format Date**: *Current Date*, custom format `yyyyMMddHHmmss`, saved as *Stamp*
+5. **Get Contents of URL**: the URL above, Method **POST**, the two headers, Request Body **JSON**:
+   - `defaultCleared` → Boolean **false**
+   - `transactions` → **Array** containing one **Dictionary**:
+     - `date` → *Date*
+     - `amount` → *Rounded Number* (Number)
+     - `payee_name` → *Shortcut Input → Merchant*
+     - `notes` → `Apple Pay`
+     - `imported_id` → `applepay-` + *Stamp*
+
+In the Tailscale iOS app, turn on **VPN On Demand** so the tunnel is always up. If a tap happens while it's off, nothing is lost: the weekly import picks the purchase up.
+
+**Test it**: tap the play button on the automation, then check that the transaction appears in Actual. A `403` means the token, URL or account ID is wrong. The proxy deliberately says nothing more.
 
 ## Getting data in
 

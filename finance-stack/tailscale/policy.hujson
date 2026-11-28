@@ -10,13 +10,22 @@
     "group:finance-users": ["you@example.com"]
   },
 
+  // Your iPhone's Tailscale IP (Tailscale app > your phone). Only this device
+  // may post transactions.
+  "hosts": {
+    "my-iphone": "100.88.93.35"
+  },
+
   "tagOwners": {
-    "tag:finance": ["autogroup:admin"]
+    "tag:finance":        ["autogroup:admin"],
+    "tag:finance-ingest": ["autogroup:admin"]
   },
 
   "grants": [
     // Only you, only HTTPS, only to the finance nodes.
-    { "src": ["group:finance-users"], "dst": ["tag:finance"], "ip": ["tcp:443"] }
+    { "src": ["group:finance-users"], "dst": ["tag:finance"], "ip": ["tcp:443"] },
+    // Only your iPhone, only HTTPS, only to the ingest endpoint.
+    { "src": ["my-iphone"], "dst": ["tag:finance-ingest"], "ip": ["tcp:443"] }
     // There is deliberately NO grant with src tag:finance: the finance nodes
     // cannot initiate connections to anything on your tailnet.
   ],
@@ -28,6 +37,7 @@
   // nodeAttrs entry in your policy applies it to tag:finance (or "*").
 
   "tests": [
-    { "src": "you@example.com", "accept": ["tag:finance:443"], "deny": ["tag:finance:22", "tag:finance:5006", "tag:finance:3333"] }
+    { "src": "you@example.com", "accept": ["tag:finance:443"], "deny": ["tag:finance:22", "tag:finance:5006", "tag:finance:5007", "tag:finance:3333"] },
+    { "src": "my-iphone", "accept": ["tag:finance-ingest:443"], "deny": ["tag:finance-ingest:8080", "tag:finance:5007"] }
   ]
 }

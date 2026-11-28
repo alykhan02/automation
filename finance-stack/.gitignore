@@ -4,3 +4,4 @@
 restic-password
 backup-staging/
 backup.env
+secrets/

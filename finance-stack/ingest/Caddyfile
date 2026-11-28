@@ -1,0 +1,40 @@
+# Allowlist proxy in front of actual-http-api.
+# The phone can do exactly ONE thing: import transactions into the card
+# accounts you list. Everything else, including every read and delete,
+# returns 403. The real API key never leaves the server.
+{
+	admin off
+	auto_https off
+	persist_config off
+	log {
+		output stdout
+		format console
+		level WARN
+	}
+}
+
+:8080 {
+	bind 127.0.0.1
+
+	@ingest {
+		method POST
+		path_regexp ^/v1/budgets/{$BUDGET_SYNC_ID}/accounts/({$ALLOWED_ACCOUNT_IDS})/transactions/import$
+		header X-Phone-Token {$PHONE_TOKEN}
+		header Content-Type application/json*
+	}
+
+	handle @ingest {
+		request_body {
+			max_size 8KB
+		}
+		reverse_proxy ts-actual:5007 {
+			header_up -X-Phone-Token
+			header_up X-Api-Key {$ACTUAL_HTTP_API_KEY}
+			header_up Budget-Encryption-Password "{$BUDGET_ENCRYPTION_PASSWORD}"
+		}
+	}
+
+	handle {
+		respond "Forbidden" 403
+	}
+}

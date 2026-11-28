@@ -1,0 +1,20 @@
+# Our build of the vendored, audited actual-http-api (see ../UPSTREAM.md).
+# Differences from upstream's Dockerfile: base image pinned by digest,
+# install scripts disabled, runs as non-root, read-only friendly.
+FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS build
+WORKDIR /usr/src/app
+COPY package.json package-lock.json ./
+# No package runs install scripts; better-sqlite3 ships prebuilt binaries
+# (including linux-musl) inside its npm tarball, so nothing compiles.
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
+FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
+WORKDIR /usr/src/app
+COPY --from=build /usr/src/app/node_modules ./node_modules
+COPY src ./src
+COPY package.json package-lock.json server.js entrypoint.sh ./
+RUN chmod 555 entrypoint.sh && mkdir -p /data && chown node:node /data
+ENV PORT=5007 ACTUAL_DATA_DIR=/data NODE_ENV=production
+USER node
+EXPOSE 5007
+ENTRYPOINT ["./entrypoint.sh"]

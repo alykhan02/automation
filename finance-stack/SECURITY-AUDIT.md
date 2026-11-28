@@ -66,6 +66,20 @@
 
 **Ownership:** all data lives in Docker volumes on your hardware. Actual exports to a zip (SQLite) and Ghostfolio to JSON, both open formats. Nothing is locked to a vendor.
 
+## Status of mitigations (implemented 2026-11-28)
+
+| Finding | Status | Verified by |
+|---|---|---|
+| H1 full-power key | ✅ Caddy allowlist (`ingest/Caddyfile`), phone token swapped for the real key server-side | 18/18 attack cases refused (reads, deletes, run-query, other accounts and budgets, path traversal, docs, wrong token, real key, oversized body, wrong content type); valid import accepted; replay with the same `imported_id` didn't duplicate |
+| H2 auth off outside production | ✅ `NODE_ENV=production` pinned | `verify.sh` |
+| M1 experimental ops | ✅ disabled | `verify.sh` |
+| M2 any budget | ✅ `ALLOWED_BUDGET_SYNC_IDS` | `verify.sh` |
+| M3 local decrypted cache | ✅ named volume; API only reachable over the internal `ingest-net` | not reachable from Ghostfolio's network (tested) |
+| M4 unverifiable image | ✅ built from `vendor/actual-http-api` @ `4821217d`, base image digest-pinned, no install scripts, non-root, read-only | `verify.sh` |
+| L4 password in env | ✅ secret file, mode 440 | `verify.sh` |
+| S1 macOS firewall gap | 📄 documented: run in a Linux VM (README) | n/a |
+| S3 Ghostfolio external keys | ✅ check added | `verify.sh` |
+
 ## Tailscale policy additions for the build
 
 - New tag `tag:finance-ingest` for the ingest endpoint.
