@@ -2,6 +2,8 @@
 #
 #   ./start-on-tailnet.sh                    -> Actual Budget only
 #   ./start-on-tailnet.sh --with-ghostfolio  -> also Ghostfolio (generates random secrets)
+#   ./start-on-tailnet.sh --with-ingest      -> also the iPhone Apple Pay ingest endpoint
+#   ./start-on-tailnet.sh --list-accounts    -> print budget sync IDs and account IDs
 #
 # Apps listen on this machine's loopback (127.0.0.1) only. `tailscale serve` is the
 # single way in, over HTTPS, for your tailnet; your LAN and plain HTTP can't reach
@@ -12,6 +14,16 @@
 # Hardened server deployment with a firewall and backups: ../docker-compose.yml
 name: finance-trial
 
+# Same container hardening as the server stack (../docker-compose.yml).
+x-hardening: &hardening
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: local
+    options: { max-size: "10m", max-file: "3" }
+
 services:
   actual:
     image: actualbudget/actual-server:26.11.0-alpine@sha256:01ac24a51c6f585aba287c1bf1e96fcda46ab16a05952817c637415213251aa3
@@ -20,6 +32,64 @@ services:
     environment:
       ACTUAL_HOSTNAME: 0.0.0.0   # IPv4 inside the container; host side is loopback only
     volumes: [actual-data:/data]
+
+  # ------------------------------------------- Real-time ingest (iPhone) ---
+  # actual-http-api, built from the audited vendored source. Loopback only: admin
+  # tools on this machine call it with the API key; the phone never reaches it.
+  actual-api:
+    <<: *hardening
+    profiles: [ingest]
+    build:
+      context: ../vendor/actual-http-api
+      dockerfile: Dockerfile.pinned
+    image: finance/actual-http-api:4821217d
+    ports: ["127.0.0.1:5007:5007"]
+    user: "1000:1000"
+    init: true                                   # so `docker stop` doesn't wait 10s and SIGKILL node
+    environment:
+      NODE_ENV: production                       # auth is OFF otherwise
+      PORT: "5007"
+      ACTUAL_SERVER_URL: http://actual:5006
+      ACTUAL_SERVER_PASSWORD_PATH: /run/secrets/actual_password
+      API_KEY: ${ACTUAL_HTTP_API_KEY:-}
+      EXPERIMENTAL_OPERATIONS_ENABLED: "false"
+      ALLOWED_BUDGET_SYNC_IDS: ${BUDGET_SYNC_ID:-}
+      ACTUAL_CLIENT_IDLE_TIMEOUT_MINUTES: "10"
+    secrets: [actual_password]
+    volumes: [actual-api-data:/data]             # local budget cache
+    tmpfs: ["/tmp:size=32m,uid=1000,gid=1000"]
+    mem_limit: 512m
+    pids_limit: 100
+    depends_on:
+      actual: { condition: service_started }
+
+  # Allowlist proxy: only POST .../accounts/<card>/transactions/import with the
+  # phone token is forwarded (phone token swapped for the API key); all else 403.
+  # Published by `tailscale serve --https=8445`.
+  ingest:
+    <<: *hardening
+    profiles: [ingest]
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    ports: ["127.0.0.1:8088:8080"]
+    user: "1000:1000"
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+    environment:
+      CADDY_BIND: 0.0.0.0                        # inside the container; host side is loopback only
+      INGEST_UPSTREAM: actual-api:5007
+      BUDGET_SYNC_ID: ${BUDGET_SYNC_ID:-}
+      ALLOWED_ACCOUNT_IDS: ${ALLOWED_ACCOUNT_IDS:-}
+      PHONE_TOKEN: ${PHONE_TOKEN:-}
+      ACTUAL_HTTP_API_KEY: ${ACTUAL_HTTP_API_KEY:-}
+      BUDGET_ENCRYPTION_PASSWORD: ${BUDGET_ENCRYPTION_PASSWORD:-}
+    volumes:
+      - ../ingest/Caddyfile:/etc/caddy/Caddyfile:ro
+    tmpfs:
+      - "/config:size=1m,uid=1000,gid=1000"
+      - "/data:size=1m,uid=1000,gid=1000"
+    mem_limit: 128m
+    pids_limit: 100
+    depends_on:
+      actual-api: { condition: service_started }
 
   ghostfolio:
     profiles: [ghostfolio]
@@ -63,4 +133,9 @@ services:
 
 volumes:
   actual-data:
+  actual-api-data:
   ghostfolio-db:
+
+secrets:
+  actual_password:
+    file: ./secrets/actual_password   # your Actual server password (you create it; see start-on-tailnet.sh)

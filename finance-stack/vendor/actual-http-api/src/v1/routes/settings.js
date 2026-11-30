@@ -2,6 +2,8 @@ const zlib = require('zlib');
 const querystring = require('querystring');
 const { getActualApiClient } = require('../actual-client-provider');
 const pkg = require('../../../package.json');
+// LOCAL PATCH (see finance-stack/vendor/UPSTREAM.md): require the API key on every route.
+const { authorizeRequest } = require('../middlewares/api-key-authorization');
 
 /**
  * @swagger
@@ -97,7 +99,7 @@ module.exports = (router) => {
    *       '500':
    *         $ref: '#/components/responses/500'
    */
-  router.get('/budgets', async (req, res, next) => {
+  router.get('/budgets', authorizeRequest, async (req, res, next) => {
     try {
       const apiClient = await getActualApiClient();
       res.json({ data: await apiClient.getBudgets() });
@@ -137,7 +139,7 @@ module.exports = (router) => {
    *       '500':
    *         $ref: '#/components/responses/500'
    */
-  router.get('/actualhttpapiversion', async (req, res, next) => {
+  router.get('/actualhttpapiversion', authorizeRequest, async (req, res, next) => {
     try {
       res.json({ data: { version: pkg.version } });
     } catch (err) {

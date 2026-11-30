@@ -2,6 +2,8 @@
 # The phone can do exactly ONE thing: import transactions into the card
 # accounts you list. Everything else, including every read and delete,
 # returns 403. The real API key never leaves the server.
+# CADDY_BIND / INGEST_UPSTREAM default to the hardened stack (../docker-compose.yml);
+# the single-machine tailnet setup (../trial) overrides them.
 {
 	admin off
 	auto_https off
@@ -14,7 +16,7 @@
 }
 
 :8080 {
-	bind 127.0.0.1
+	bind {$CADDY_BIND:127.0.0.1}
 
 	@ingest {
 		method POST
@@ -27,7 +29,7 @@
 		request_body {
 			max_size 8KB
 		}
-		reverse_proxy ts-actual:5007 {
+		reverse_proxy {$INGEST_UPSTREAM:ts-actual:5007} {
 			header_up -X-Phone-Token
 			header_up X-Api-Key {$ACTUAL_HTTP_API_KEY}
 			header_up Budget-Encryption-Password "{$BUDGET_ENCRYPTION_PASSWORD}"

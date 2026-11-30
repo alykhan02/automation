@@ -39,6 +39,7 @@
 | L1 | Low | API key compared with `!=` (not constant-time). | Only Caddy talks to it, over an internal network. |
 | L2 | Low | `/api-docs` (schema only, no data) is unauthenticated. | Not routed by Caddy. |
 | L3 | Low | Error handler logs full error objects (may include transaction fields). | Logs stay local with size-limited rotation. |
+| L5 | Low | `GET /v1/budgets` and `GET /v1/actualhttpapiversion` skip the API-key check (found 2026-11-30 while building the Mac mini ingest), leaking budget names and IDs to anything that can reach the API port. | **Patched in the vendored copy** (`authorizeRequest` added; recorded in `vendor/UPSTREAM.md`). Tested: 403 without the key, 200 with it. The port is loopback-only and the phone proxy never routes these paths. |
 | L4 | Low | Needs the Actual server password. | Passed as a Docker secret file (`ACTUAL_SERVER_PASSWORD_PATH`), not an env var. |
 
 ## Findings: existing stack
