@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Run on the always-on machine (Mac mini). Starts Actual Budget bound to the
-# machine's Tailscale IP and publishes it over HTTPS on your tailnet.
+# Run on the always-on machine (Mac mini). Starts Actual Budget on loopback and
+# publishes it over HTTPS on your tailnet with `tailscale serve`.
 #   ./start-on-tailnet.sh                    Actual only
 #   ./start-on-tailnet.sh --with-ghostfolio  also Ghostfolio (random secrets, see below)
 set -euo pipefail
@@ -15,9 +15,9 @@ for a in "$@"; do
 done
 
 TS=${TAILSCALE_BIN:-$(command -v tailscale || echo /Applications/Tailscale.app/Contents/MacOS/Tailscale)}
-export BIND_IP=${BIND_IP:-$("$TS" ip -4 | head -1)}
-[[ -n $BIND_IP ]] || { echo "Could not read this machine's Tailscale IP. Is Tailscale connected?" >&2; exit 1; }
-echo "Binding to tailnet IP $BIND_IP"
+TS_IP=$("$TS" ip -4 2>/dev/null | head -1)
+[[ -n $TS_IP ]] || { echo "Could not read this machine's Tailscale IP. Is Tailscale connected?" >&2; exit 1; }
+echo "Tailscale is up ($TS_IP). Apps listen on 127.0.0.1 and are published over HTTPS."
 
 DC=(docker compose -f docker-compose.tailnet.yml)
 ENVF=.env.tailnet
@@ -78,13 +78,14 @@ fi
 "${DC[@]}" up -d --remove-orphans
 
 # Actual needs HTTPS (browsers block its engine on plain http), so front it with tailscale serve.
-"$TS" serve --bg --https=443 "http://$BIND_IP:5006" >/dev/null || echo "(enable HTTPS certificates in the Tailscale admin console > DNS, then re-run)"
-if $WITH_GF; then "$TS" serve --bg --https=8443 "http://$BIND_IP:3333" >/dev/null || true; fi
+# Only ports 443 (and 8443) are set; any other `tailscale serve` routes are left alone.
+"$TS" serve --bg --https=443 "http://127.0.0.1:5006" >/dev/null || echo "(enable HTTPS certificates in the Tailscale admin console > DNS, then re-run)"
+if $WITH_GF; then "$TS" serve --bg --https=8443 "http://127.0.0.1:3333" >/dev/null || true; fi
 
 echo
-echo "Actual Budget:"
-"$TS" serve status | grep -E "^https://" | head -2
-if $WITH_GF; then echo "Ghostfolio:   https://<same-name>:8443  (or http://$BIND_IP:3333)"; fi
+BASE=$("$TS" serve status 2>/dev/null | grep -oE "^https://[^ :]+" | head -1)
+echo "Actual Budget:  ${BASE:-https://<this-machine>.<tailnet>.ts.net}"
+if $WITH_GF; then echo "Ghostfolio:     ${BASE:-https://<this-machine>.<tailnet>.ts.net}:8443"; fi
 echo
 echo "Stop (keeps data):  ${DC[*]} stop"
 echo "Stop and WIPE all:  $TS serve reset && ${DC[*]} down -v"

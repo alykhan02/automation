@@ -27,7 +27,7 @@ cd finance-stack/trial
 ./start-on-tailnet.sh --with-ghostfolio  # add Ghostfolio later (random secrets generated)
 ```
 
-The script binds the apps to the machine's **Tailscale IP only** (the rest of your LAN can't reach them) and publishes Actual over HTTPS with `tailscale serve`. Actual needs HTTPS, so always use the `https://<machine>.<tailnet>.ts.net` address on every device, never `http://…:5006`.
+The apps listen on the machine's **loopback (127.0.0.1) only**, and `tailscale serve` publishes them over HTTPS to your tailnet: Actual on `https://<machine>.<tailnet>.ts.net`, Ghostfolio on the same name at `:8443`. Your LAN and plain HTTP can't reach them, and the same address works on every device.
 
 - **Actual** has no shipped secrets: set its password in the browser on first visit, then enable end-to-end encryption (*Settings → Encryption*).
 - **Ghostfolio's** secrets are generated into `trial/.env.tailnet` (mode 600, gitignored). If you already ran an older trial, the script keeps your Ghostfolio users working (it keeps the access-token salt) while replacing the JWT key and the database and Redis passwords. If you start without `--with-ghostfolio`, any old Ghostfolio is **stopped, with its data kept**.
