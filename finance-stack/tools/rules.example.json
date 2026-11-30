@@ -1,0 +1,95 @@
+{
+  "_comment": [
+    "Starter scheme for actual_admin.py apply-rules / categorize-existing. Copy to rules.json and edit.",
+    "categories: group -> category names. Missing ones are created; existing ones (same name, any case) are reused.",
+    "rules: 'match' = list of substrings (case-insensitive) looked for in 'field' (imported_payee by default =",
+    "the raw bank text; or payee_name). Optional: 'payee' renames, 'category' is 'Group: Category',",
+    "'amount': 'outflow'|'inflow' and 'account': '<name>' add AND conditions.",
+    "categorize-existing uses the FIRST matching rule in this file; keep specific rules before general ones",
+    "and avoid overlapping substrings (Actual itself runs every matching rule, in its own order).",
+    "Check coverage with: python3 actual_admin.py payees --uncategorized --rules rules.json"
+  ],
+  "categories": {
+    "Housing": ["Rent & Mortgage", "Insurance", "Home & Maintenance"],
+    "Utilities": ["Internet", "Mobile Phone", "Hydro & Gas"],
+    "Food": ["Groceries", "Dining", "Coffee", "Alcohol"],
+    "Transport": ["Transit", "Fuel", "Rideshare", "Parking"],
+    "Shopping": ["Online & General", "Clothing", "Sporting Goods", "Hobbies & Toys"],
+    "Health & Pharmacy": ["Pharmacy", "Medical & Dental"],
+    "Entertainment & Sport": ["Sport & Fitness", "Entertainment"],
+    "Subscriptions": ["Amazon Prime", "Software & AI", "Streaming & Music", "Apple"],
+    "Travel": ["Flights", "Lodging"],
+    "Fees & Interest": ["Interest", "Bank Fees"],
+    "Transfers": ["Card Payments"]
+  },
+  "rules": [
+    {
+      "_comment": "Junk notes the bank puts on some transactions: clear them.",
+      "notes_is": "ALYKHAN VERSI-61008",
+      "set_notes": ""
+    },
+    {
+      "_comment": "Credit-card payment. Becomes a real transfer from the named account if that account exists in the budget (set it to your bank account's exact name in Actual); otherwise it goes to Transfers: Card Payments, which the report excludes.",
+      "match": ["Payment Received Thank You", "Payment - Thank You", "Paiement Recu Merci"],
+      "transfer_from_account": "Chequing",
+      "fallback_category": "Transfers: Card Payments"
+    },
+
+    {"match": ["Amazonca Prime", "Amazon Prime", "Prime Video"], "payee": "Amazon Prime", "category": "Subscriptions: Amazon Prime"},
+    {"match": ["Amzn Mktp", "Amazon.ca*", "Amazon.com*", "Amzn Digital"], "payee": "Amazon", "category": "Shopping: Online & General"},
+    {"match": ["Anthropic", "Claude.ai"], "payee": "Anthropic", "category": "Subscriptions: Software & AI"},
+    {"match": ["Openai", "Chatgpt", "Github", "Google *Google One", "Dropbox"], "category": "Subscriptions: Software & AI"},
+    {"match": ["Netflix"], "payee": "Netflix", "category": "Subscriptions: Streaming & Music"},
+    {"match": ["Spotify"], "payee": "Spotify", "category": "Subscriptions: Streaming & Music"},
+    {"match": ["Disney Plus", "Disneyplus", "Crave"], "category": "Subscriptions: Streaming & Music"},
+    {"match": ["Apple.com/Bill", "Apple.com/Ca"], "payee": "Apple", "category": "Subscriptions: Apple"},
+
+    {"match": ["Beanfield"], "payee": "Beanfield", "category": "Utilities: Internet"},
+    {"match": ["Rogers"], "payee": "Rogers", "category": "Utilities: Mobile Phone"},
+    {"match": ["Bell Canada", "Bell Mobility"], "payee": "Bell", "category": "Utilities: Mobile Phone"},
+    {"match": ["Fido"], "payee": "Fido", "category": "Utilities: Mobile Phone"},
+    {"match": ["Toronto Hydro", "Enbridge"], "category": "Utilities: Hydro & Gas"},
+    {"match": ["Security National"], "payee": "Security National Insurance", "category": "Housing: Insurance"},
+
+    {"match": ["Shoppers Drug Mart", "Shoppersdrugmart"], "payee": "Shoppers Drug Mart", "category": "Health & Pharmacy: Pharmacy"},
+    {"match": ["Rexall"], "payee": "Rexall", "category": "Health & Pharmacy: Pharmacy"},
+
+    {"match": ["Loblaws"], "payee": "Loblaws", "category": "Food: Groceries"},
+    {"match": ["No Frills", "Nofrills"], "payee": "No Frills", "category": "Food: Groceries"},
+    {"match": ["Metro Ontario", "Metro #", "Metro Inc"], "payee": "Metro", "category": "Food: Groceries"},
+    {"match": ["Sobeys"], "payee": "Sobeys", "category": "Food: Groceries"},
+    {"match": ["Farm Boy", "Farmboy"], "payee": "Farm Boy", "category": "Food: Groceries"},
+    {"match": ["Fortinos", "Longo's", "Longos", "Whole Foods", "Costco"], "category": "Food: Groceries"},
+    {"match": ["Tim Hortons", "Tims "], "payee": "Tim Hortons", "category": "Food: Coffee"},
+    {"match": ["Starbucks"], "payee": "Starbucks", "category": "Food: Coffee"},
+    {"match": ["Uber Eats", "Ubereats"], "payee": "Uber Eats", "category": "Food: Dining"},
+    {"match": ["Doordash", "Skipthedishes", "Skip The Dishes"], "category": "Food: Dining"},
+    {"match": ["Lcbo"], "payee": "LCBO", "category": "Food: Alcohol"},
+    {"match": ["Beer Store"], "payee": "The Beer Store", "category": "Food: Alcohol"},
+
+    {"match": ["Presto", "Ttc "], "payee": "Presto", "category": "Transport: Transit"},
+    {"match": ["Uber Trip", "Ubertrip", "Lyft"], "category": "Transport: Rideshare"},
+    {"match": ["Petro-Canada", "Petro Canada", "Petrocan"], "payee": "Petro-Canada", "category": "Transport: Fuel"},
+    {"match": ["Esso"], "payee": "Esso", "category": "Transport: Fuel"},
+    {"match": ["Shell C", "Shell Canada"], "payee": "Shell", "category": "Transport: Fuel"},
+    {"match": ["Green P", "Impark", "Precise Parklink"], "category": "Transport: Parking"},
+
+    {"match": ["Lego Store", "Lego.com"], "payee": "Lego Store", "category": "Shopping: Hobbies & Toys"},
+    {"match": ["Abercrombie"], "payee": "Abercrombie & Fitch", "category": "Shopping: Clothing"},
+    {"match": ["Sp Jd Sports", "Jd Sports"], "payee": "JD Sports", "category": "Shopping: Clothing"},
+    {"match": ["Sp Svp Sports", "Svp Sports"], "payee": "SVP Sports", "category": "Shopping: Sporting Goods"},
+    {"match": ["Sport Chek", "Mec "], "category": "Shopping: Sporting Goods"},
+
+    {"match": ["Picktopia"], "payee": "Picktopia", "category": "Entertainment & Sport: Sport & Fitness"},
+    {"match": ["Pickleball"], "category": "Entertainment & Sport: Sport & Fitness"},
+    {"match": ["Trisport Events"], "payee": "Trisport Events", "category": "Entertainment & Sport: Sport & Fitness"},
+    {"match": ["A1parteeputt", "Parteeputt"], "payee": "A1 Par-Tee-Putt", "category": "Entertainment & Sport: Entertainment"},
+    {"match": ["Cineplex", "Ticketmaster"], "category": "Entertainment & Sport: Entertainment"},
+
+    {"match": ["Air Canada", "Westjet", "Porter Airlines", "Flair Air"], "category": "Travel: Flights"},
+    {"match": ["Airbnb", "Marriott", "Hilton", "Expedia", "Booking.com"], "category": "Travel: Lodging"},
+
+    {"match": ["Interest"], "amount": "outflow", "payee": "Interest", "category": "Fees & Interest: Interest"},
+    {"match": ["Annual Fee", "Overlimit Fee", "Service Charge"], "amount": "outflow", "category": "Fees & Interest: Bank Fees"}
+  ]
+}

@@ -1,0 +1,22 @@
+# Throwaway stack for test_actual_admin.sh. Fake data only; loopback ports only.
+# Started as compose project "agent3test" (override with TEST_PROJECT).
+services:
+  actual:
+    image: actualbudget/actual-server:26.11.0-alpine
+    environment:
+      ACTUAL_HOSTNAME: 0.0.0.0
+    ports: ["127.0.0.1:${TEST_ACTUAL_PORT:-18006}:5006"]
+    tmpfs: [/data]
+
+  api:
+    image: ${TEST_API_IMAGE:-finance/actual-http-api:4821217d}
+    environment:
+      NODE_ENV: production
+      API_KEY: ${TEST_API_KEY:-test-api-key-not-secret}
+      ACTUAL_SERVER_URL: http://actual:5006
+      ACTUAL_SERVER_PASSWORD: ${TEST_ACTUAL_PASSWORD:-test-password-not-secret}
+      EXPERIMENTAL_OPERATIONS_ENABLED: "false"
+    ports: ["127.0.0.1:${TEST_API_PORT:-18007}:5007"]
+    tmpfs: ["/data:uid=1000,gid=1000"]
+    volumes: ["./seed.js:/usr/src/app/seed.js:ro"]
+    depends_on: [actual]
