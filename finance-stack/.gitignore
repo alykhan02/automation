@@ -5,3 +5,7 @@ restic-password
 backup-staging/
 backup.env
 secrets/
+
+# Local secrets for the tailnet setup
+trial/.env.tailnet
+.env.tailnet

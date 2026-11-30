@@ -17,18 +17,23 @@ Self-hosted **[Actual Budget](https://github.com/actualbudget/actual)** (spendin
  LAN devices ✗→ stack (no published ports, apps bound to loopback)
 ```
 
-## Just want to try it first?
+## Quick start (one machine, no firewall hardening)
 
-`trial/docker-compose.yml` runs both apps on your laptop with throwaway data. You need Docker Desktop and nothing else:
+For trying things out, or for an always-on Mac or Linux box before you set up the full stack below. **One machine is the single home for your data**; every other device just opens its address (Actual syncs to it; Ghostfolio keeps everything server-side).
 
 ```bash
-cd finance-stack/trial && docker compose up -d
-# Actual:     http://localhost:5006
-# Ghostfolio: http://localhost:3333
-docker compose down -v   # wipe everything when done
+cd finance-stack/trial
+./start-on-tailnet.sh                    # Actual Budget only
+./start-on-tailnet.sh --with-ghostfolio  # add Ghostfolio later (random secrets generated)
 ```
 
-The trial binds to `127.0.0.1` only and uses dummy secrets. Use fake or sample data, not your real accounts.
+The script binds the apps to the machine's **Tailscale IP only** (the rest of your LAN can't reach them) and publishes Actual over HTTPS with `tailscale serve`. Actual needs HTTPS, so always use the `https://<machine>.<tailnet>.ts.net` address on every device, never `http://…:5006`.
+
+- **Actual** has no shipped secrets: set its password in the browser on first visit, then enable end-to-end encryption (*Settings → Encryption*).
+- **Ghostfolio's** secrets are generated into `trial/.env.tailnet` (mode 600, gitignored). If you already ran an older trial, the script keeps your Ghostfolio users working (it keeps the access-token salt) while replacing the JWT key and the database and Redis passwords. If you start without `--with-ghostfolio`, any old Ghostfolio is **stopped, with its data kept**.
+- Anyone on your tailnet can reach these apps until you apply `tailscale/policy.hujson`.
+- This setup has no LAN-egress firewall, backups or container hardening. Use the full stack below for real long-term data.
+- `trial/docker-compose.yml` is a localhost-only throwaway for a laptop: `docker compose up -d` there, then `down -v` to wipe.
 
 ## Security model
 
